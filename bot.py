@@ -560,4 +560,6 @@ def analyze_srt_and_probabilities(candles, signal=None):
         if last_green:
             up_score += 5.0
             srt_note = "Supportdan yuqoriga qaytish (Bullish SRT)"
-    elif pos_ratio >=
+    elif pos_ratio >= 0.75:
+        up_score -= 12.0
+        srt_note = "Resistance yaqinida (qarshilik zonasi)"
