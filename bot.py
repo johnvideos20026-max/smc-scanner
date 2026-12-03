@@ -563,3 +563,116 @@ def analyze_srt_and_probabilities(candles, signal=None):
     elif pos_ratio >= 0.75:
         up_score -= 12.0
         srt_note = "Resistance yaqinida (qarshilik zonasi)"
+        if not last_green:
+            up_score -= 5.0
+            srt_note = "Resistancedan pastga qaytish (Bearish SRT)"
+    else:
+        if last_green and prev_green:
+            up_score += 3.0
+            srt_note = "O'rta zonada yuqori impuls"
+        elif not last_green and not prev_green:
+            up_score -= 3.0
+            srt_note = "O'rta zonada pastki impuls"
+
+    if signal:
+        if signal["side"] == "LONG":
+            up_score += 10.0
+            if signal.get("wyckoff"):
+                up_score += 4.0
+            if signal.get("bb_squeeze"):
+                up_score += 4.0
+            if signal.get("higher_low"):
+                up_score += 4.0
+            if signal.get("volume_confirmed"):
+                up_score += 5.0
+        elif signal["side"] == "SHORT":
+            up_score -= 10.0
+            if signal.get("bb_squeeze"):
+                up_score -= 4.0
+            if signal.get("volume_confirmed"):
+                up_score -= 5.0
+
+    up_pct = int(round(max(12.0, min(88.0, up_score))))
+    down_pct = 100 - up_pct
+
+    return {
+        "support": fmt_price(support),
+        "resistance": fmt_price(resistance),
+        "srt_note": srt_note,
+        "up_pct": up_pct,
+        "down_pct": down_pct,
+    }
+
+
+def run_scanner():
+    symbols = get_all_usdt_symbols()
+    print(f"Jami tekshiriladigan USDT juftliklar soni: {len(symbols)}")
+
+    found = []
+    near_candidates = []
+
+    for idx, symbol in enumerate(symbols, start=1):
+        try:
+            candles = get_candles(symbol, TIMEFRAME)
+            srt_only = analyze_srt_and_probabilities(candles, None)
+            if srt_only:
+                best_pct = max(srt_only["up_pct"], srt_only["down_pct"])
+                side_hint = "🟢 LONG" if srt_only["up_pct"] >= srt_only["down_pct"] else "🔴 SHORT"
+                if best_pct >= 62:
+                    near_candidates.append((best_pct, symbol, side_hint, srt_only["srt_note"]))
+
+            signal = analyze_trend_reversal_and_smc(candles)
+            if not signal:
+                continue
+
+            srt = analyze_srt_and_probabilities(candles, signal)
+            if not srt:
+                continue
+
+            msg = (
+                f"<b>{signal['direction']}</b>\n"
+                f"🪙 Juftlik: <b>{symbol}</b> ({TIMEFRAME})\n"
+                f"💰 Joriy narx: <code>{fmt_price(signal['price'])}</code>\n"
+                f"🧩 Strategiya: <i>{signal['tags']}</i>\n"
+                f"💧 Yechilgan likvidlik: <code>{signal['liquidity']}</code>\n"
+                f"⚡ Buzilgan struktura (MSS): <code>{signal['mss_level']}</code>\n"
+                f"📊 FVG zonasi: <code>{signal['fvg']}</code>\n"
+                f"🧱 SRT: <b>{srt['srt_note']}</b>\n"
+                f"📉 Support: <code>{srt['support']}</code> | 📈 Resistance: <code>{srt['resistance']}</code>\n"
+                f"🎯 Ehtimol: 🟢 O'sish <b>{srt['up_pct']}%</b> | 🔴 Tushish <b>{srt['down_pct']}%</b>"
+            )
+            send_telegram(msg)
+            found.append(symbol)
+        except Exception as e:
+            print(f"{symbol} xatolik: {e}")
+
+        if idx % 20 == 0:
+            time.sleep(0.5)
+
+    near_candidates.sort(key=lambda x: x[0], reverse=True)
+    top_near = near_candidates[:5]
+
+    summary_lines = [
+        f"📡 <b>Skaner hisoboti ({TIMEFRAME})</b>",
+        f"• Tekshirilgan juftliklar: <b>{len(symbols)}</b> ta",
+        f"• Topilgan kuchli signallar: <b>{len(found)}</b> ta"
+        + (f" ({', '.join(found[:8])})" if found else ""),
+    ]
+    if top_near:
+        summary_lines.append("• Signalga eng yaqin kuzatuvlar:")
+        for pct, sym, hint, note in top_near:
+            summary_lines.append(f"  — <code>{sym}</code>: {hint} <b>{pct}%</b> (<i>{note}</i>)")
+    else:
+        summary_lines.append("• Hozircha kuchli yoki yaqin setup ko‘rinmadi.")
+
+    send_telegram("\n".join(summary_lines))
+    print(f"Tekshiruv tugadi. Jami {len(symbols)} ta juftlikdan topilgan signallar: {found}")
+
+
+def main():
+    poll_token_queries()
+    run_scanner()
+
+
+if __name__ == "__main__":
+    main()
